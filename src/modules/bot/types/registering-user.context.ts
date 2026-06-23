@@ -12,6 +12,8 @@ export interface SessionData {
   stayTuned?: string;
   messageToSend?: TelegramMessage;
   sendSettings?: SendSettings;
+  coffeeShownIds?: string[];
+  coffeeLastCandidateTgId?: string;
 }
 
 export interface MessageFormatEntities {

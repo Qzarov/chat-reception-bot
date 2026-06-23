@@ -17,6 +17,12 @@ import { buildSendSettingsKeyboard, buildSendSettingsText, toggleSelectedGroup }
 import { SendSettings, TelegramMessage } from './types';
 import { buildHelpMessage } from './help-message';
 import { buildParticipationReplyMarkup } from './participation-keyboard';
+import {
+  NetworkService,
+  buildCandidateKeyboard,
+  buildCoffeeMenuKeyboard,
+  buildMatchText,
+} from '@modules/network';
 
 @Update()
 @Injectable()
@@ -27,6 +33,7 @@ export class TelegramBotUpdateService {
     @Inject() private readonly _config: AppConfigService,
     private readonly _userService: UserService,
     private readonly _sendService: SendService,
+    private readonly _networkService: NetworkService,
     @InjectBot() private readonly bot: Telegraf,
   ) {}
 
@@ -85,13 +92,15 @@ export class TelegramBotUpdateService {
       if (isChatMember) {
         // Answer user verified and subscribed
         await ctx.reply(
-          'Привет! Вы уже верифицированы как член сообщества и состоите в чате выпускников ИТМО',
+          'Привет! Вы уже верифицированы как член сообщества и состоите в чате выпускников ИТМО.\n\nХотите познакомиться с кем-то из участников? Нажмите кнопку ниже.',
+          { reply_markup: buildCoffeeMenuKeyboard() },
         );
         return;
       } else {
         // Answer join group
         await ctx.reply(
           `Привет! Вы уже верифицированы как член сообщества, но не состоите в чате. Приглашаем присоединиться по ссылке: ${await this._generateInviteLink(ctx, this._config.groupId)}`,
+          { reply_markup: buildCoffeeMenuKeyboard() },
         );
         return;
       }
@@ -238,6 +247,20 @@ export class TelegramBotUpdateService {
       ctx.session.state = 'confirming_message';
 
       await this._replySendSettings(ctx);
+      return;
+    }
+
+    if (ctx.session.state === 'coffee_awaiting_about') {
+      const about = ctx.message.text?.trim();
+      if (!about) {
+        await ctx.reply('Пожалуйста, пришлите пару предложений о себе текстом.');
+        return;
+      }
+      await this._networkService.saveProfile(String(ctx.from.id), about);
+      ctx.session.state = null;
+      ctx.session.coffeeShownIds = [];
+      await ctx.reply('Спасибо! Подбираю собеседника…');
+      await this._runCoffeeMatch(ctx);
       return;
     }
 
@@ -893,6 +916,33 @@ export class TelegramBotUpdateService {
     // verify user
     await this._setUserVerified(user, isVerified);
     await this._setUserStayTuned(user, true);
+  }
+
+  private async _runCoffeeMatch(@Ctx() ctx: UserContext): Promise<void> {
+    const requesterTgId = String(ctx.from.id);
+    const profile = await this._networkService.getProfile(requesterTgId);
+    if (!profile) {
+      ctx.session.state = 'coffee_awaiting_about';
+      ctx.session.coffeeShownIds = [];
+      await ctx.reply(
+        'Чтобы подобрать собеседника, расскажите пару предложений о себе: ' +
+          'чем занимаетесь, какие интересы, чем можете быть полезны и что вам интересно обсудить.',
+      );
+      return;
+    }
+
+    const shown = ctx.session.coffeeShownIds ?? [];
+    const pool = await this._networkService.buildPool(requesterTgId, shown);
+    if (!pool.length) {
+      await ctx.reply('Пока некого предложить. Попробуйте позже!');
+      return;
+    }
+
+    const match = await this._networkService.findMatch(profile.about, pool);
+    ctx.session.coffeeLastCandidateTgId = match.candidateTelegramId;
+    await ctx.reply(buildMatchText(match.description, match.reason), {
+      reply_markup: buildCandidateKeyboard(match.candidateTelegramId),
+    });
   }
 
   private _preprocessMessage(text: string): string {
