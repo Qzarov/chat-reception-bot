@@ -225,6 +225,13 @@ export class TelegramBotUpdateService {
     return;
   }
 
+  @Command('coffee')
+  async handleCoffeeCommand(@Ctx() ctx: UserContext) {
+    this._logger.log('handleCoffeeCommand');
+    await this._startCoffee(ctx);
+    return;
+  }
+
   @On('text')
   async handleText(@Ctx() ctx) {
     this._logger.log('handleText');
@@ -471,15 +478,7 @@ export class TelegramBotUpdateService {
 
     if (data === 'coffee_start') {
       await ctx.answerCbQuery();
-      const user = await this._userService.findUserByTgId(ctx.from.id);
-      if (!user || user.isVerified !== 1) {
-        await ctx.reply(
-          'Random Coffee доступен только верифицированным участникам клуба.',
-        );
-        return;
-      }
-      ctx.session.coffeeShownIds = [];
-      await this._runCoffeeMatch(ctx);
+      await this._startCoffee(ctx);
       return;
     }
 
@@ -1064,6 +1063,18 @@ export class TelegramBotUpdateService {
     // verify user
     await this._setUserVerified(user, isVerified);
     await this._setUserStayTuned(user, true);
+  }
+
+  private async _startCoffee(ctx: UserContext): Promise<void> {
+    const user = await this._userService.findUserByTgId(ctx.from.id);
+    if (!user || user.isVerified !== 1) {
+      await ctx.reply(
+        'Random Coffee доступен только верифицированным участникам клуба.',
+      );
+      return;
+    }
+    ctx.session.coffeeShownIds = [];
+    await this._runCoffeeMatch(ctx);
   }
 
   private async _runCoffeeMatch(@Ctx() ctx: UserContext): Promise<void> {

@@ -5,6 +5,7 @@ describe('buildHelpMessage', () => {
     const message = buildHelpMessage();
 
     expect(message).toContain('/start');
+    expect(message).toContain('/coffee');
     expect(message).toContain('/help');
     expect(message).toContain('/id');
     expect(message).toContain('/send');
