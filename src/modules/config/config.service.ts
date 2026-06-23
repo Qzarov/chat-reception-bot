@@ -54,4 +54,22 @@ export class AppConfigService {
       this._configService.get<number>('config.adminsGroupId') ?? '';
     return Number(adminsGroupId);
   }
+
+  get openrouterApiKey(): string {
+    return this._configService.get<string>('config.openrouterApiKey') ?? '';
+  }
+
+  get openrouterModel(): string {
+    return (
+      this._configService.get<string>('config.openrouterModel') ||
+      'openai/gpt-4o-mini'
+    );
+  }
+
+  get openrouterBaseUrl(): string {
+    return (
+      this._configService.get<string>('config.openrouterBaseUrl') ||
+      'https://openrouter.ai/api/v1'
+    );
+  }
 }

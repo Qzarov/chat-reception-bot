@@ -11,4 +11,7 @@ export default registerAs('config', () => ({
   botToken: process.env.BOT_TOKEN,
   groupId: process.env.GROUP_ID,
   adminsGroupId: process.env.ADMINS_GROUP_ID,
+  openrouterApiKey: process.env.OPENROUTER_API_KEY,
+  openrouterModel: process.env.OPENROUTER_MODEL,
+  openrouterBaseUrl: process.env.OPENROUTER_BASE_URL,
 }));
