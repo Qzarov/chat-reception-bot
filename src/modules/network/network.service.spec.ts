@@ -122,4 +122,55 @@ describe('NetworkService', () => {
     const missing = await service.setInvitationStatus(9999, 'declined');
     expect(missing).toBeNull();
   });
+
+  it('does not block a pair whose pending invitation is older than the TTL', async () => {
+    const { service, invitationRepo } = makeService();
+    await service.saveProfile('1', 'A');
+    await service.saveProfile('2', 'B');
+    await service.createInvitation('1', '2');
+    // Back-date the invitation to 72 hours ago (past the 48h TTL)
+    invitationRepo.rows[0].createdAt = new Date(Date.now() - 72 * 60 * 60 * 1000);
+
+    const pool = await service.buildPool('1', []);
+    expect(pool).toEqual([{ telegramId: '2', about: 'B' }]);
+  });
+
+  it('still blocks a pair with an accepted invitation even if it is older than the TTL', async () => {
+    const { service, invitationRepo } = makeService();
+    await service.saveProfile('1', 'A');
+    await service.saveProfile('2', 'B');
+    const invitation = await service.createInvitation('1', '2');
+    await service.setInvitationStatus(invitation.id, 'accepted');
+    // Back-date the invitation to 72 hours ago
+    invitationRepo.rows[0].createdAt = new Date(Date.now() - 72 * 60 * 60 * 1000);
+
+    const pool = await service.buildPool('1', []);
+    expect(pool).toEqual([]);
+  });
+
+  describe('isCandidateEligible', () => {
+    it('returns true for a verified, opted-in user with a profile', async () => {
+      const { service } = makeService();
+      await service.saveProfile('2', 'B');
+      expect(await service.isCandidateEligible('2')).toBe(true);
+    });
+
+    it('returns false when the user is not verified', async () => {
+      const { service } = makeService();
+      await service.saveProfile('3', 'C'); // user '3' has isVerified: 0
+      expect(await service.isCandidateEligible('3')).toBe(false);
+    });
+
+    it('returns false when the profile is opted out', async () => {
+      const { service, profileRepo } = makeService();
+      await service.saveProfile('2', 'B');
+      profileRepo.rows[0].optedIn = false;
+      expect(await service.isCandidateEligible('2')).toBe(false);
+    });
+
+    it('returns false when no profile exists', async () => {
+      const { service } = makeService();
+      expect(await service.isCandidateEligible('2')).toBe(false);
+    });
+  });
 });

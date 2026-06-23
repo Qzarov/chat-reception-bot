@@ -13,6 +13,8 @@ import {
   OpenRouterService,
 } from './openrouter.service';
 
+const PENDING_INVITATION_TTL_MS = 48 * 60 * 60 * 1000; // 48h
+
 @Injectable()
 export class NetworkService {
   private readonly logger = new Logger(NetworkService.name);
@@ -53,9 +55,16 @@ export class NetworkService {
 
     const invitations = await this.invitationRepository.find();
     for (const invitation of invitations) {
-      if (invitation.status !== 'pending' && invitation.status !== 'accepted') {
+      if (invitation.status === 'declined') {
         continue;
       }
+      if (invitation.status === 'pending') {
+        const fresh =
+          !invitation.createdAt ||
+          Date.now() - new Date(invitation.createdAt).getTime() < PENDING_INVITATION_TTL_MS;
+        if (!fresh) continue;
+      }
+      // status is 'accepted', or 'pending' and still fresh — block both directions
       if (invitation.requesterTgId === requesterTgId) {
         blocked.add(invitation.candidateTgId);
       }
@@ -102,6 +111,14 @@ export class NetworkService {
         status: 'pending',
       }),
     );
+  }
+
+  async isCandidateEligible(telegramId: string): Promise<boolean> {
+    const profile = await this.profileRepository.findOneBy({ telegramId });
+    if (!profile || !profile.optedIn) return false;
+    const user = await this.userService.findUserByTgId(telegramId);
+    if (!user || user.isVerified !== 1) return false;
+    return true;
   }
 
   async getInvitation(id: number): Promise<CoffeeInvitationEntity | null> {

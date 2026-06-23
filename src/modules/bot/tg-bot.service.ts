@@ -503,6 +503,15 @@ export class TelegramBotUpdateService {
         return;
       }
 
+      const candidateEligible = await this._networkService.isCandidateEligible(candidateTgId);
+      if (!candidateEligible) {
+        await ctx.reply(
+          'Этот участник сейчас недоступен для random coffee. Давайте подберём другого.',
+          { reply_markup: buildRetryKeyboard() },
+        );
+        return;
+      }
+
       const invitation = await this._networkService.createInvitation(
         requesterTgId,
         candidateTgId,
@@ -1078,7 +1087,6 @@ export class TelegramBotUpdateService {
     }
 
     const match = await this._networkService.findMatch(profile.about, pool);
-    ctx.session.coffeeLastCandidateTgId = match.candidateTelegramId;
     await ctx.reply(buildMatchText(match.description, match.reason), {
       reply_markup: buildCandidateKeyboard(match.candidateTelegramId),
     });

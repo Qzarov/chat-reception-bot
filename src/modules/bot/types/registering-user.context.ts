@@ -13,7 +13,6 @@ export interface SessionData {
   messageToSend?: TelegramMessage;
   sendSettings?: SendSettings;
   coffeeShownIds?: string[];
-  coffeeLastCandidateTgId?: string;
 }
 
 export interface MessageFormatEntities {
