@@ -23,8 +23,8 @@ export const formatUserMention = (user: UserLike): string => {
 };
 
 export const buildMatchText = (description: string, reason: string): string => {
-  const lines = ['Нашёл для вас собеседника на Random Coffee ☕', '', description];
-  if (reason) lines.push('', `💡 ${reason}`);
+  const lines = ['Нашёл для вас собеседника на Random Coffee ☕', '', escapeHtml(description)];
+  if (reason) lines.push('', `💡 ${escapeHtml(reason)}`);
   lines.push('', 'Хотите выпить кофе с этим участником?');
   return lines.join('\n');
 };
@@ -34,7 +34,7 @@ export const buildInviteNoticeText = (requesterAbout: string): string =>
     'Вас выбрали для Random Coffee ☕',
     '',
     'Немного о собеседнике:',
-    requesterAbout,
+    escapeHtml(requesterAbout),
     '',
     'Готовы познакомиться?',
   ].join('\n');

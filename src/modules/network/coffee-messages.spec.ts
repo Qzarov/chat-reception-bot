@@ -1,6 +1,7 @@
 import {
   buildAnnouncementText,
   buildContactText,
+  buildInviteNoticeText,
   buildMatchText,
   formatUserDisplayName,
   formatUserMention,
@@ -55,5 +56,13 @@ describe('coffee messages', () => {
     expect(text).toContain('@a');
     expect(text).toContain('@b');
     expect(text).toContain('Random Coffee');
+  });
+
+  it('escapes HTML special chars in the description', () => {
+    expect(buildMatchText('R&D <lab>', '')).toContain('R&amp;D &lt;lab&gt;');
+  });
+
+  it('escapes HTML special chars in the about', () => {
+    expect(buildInviteNoticeText('A & B <x>')).toContain('A &amp; B &lt;x&gt;');
   });
 });
