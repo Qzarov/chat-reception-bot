@@ -591,7 +591,7 @@ export class TelegramBotUpdateService {
         await this.bot.telegram.sendMessage(
           invitation.requesterTgId,
           buildDeclinedText(),
-          { reply_markup: buildRetryKeyboard() },
+          { parse_mode: 'HTML', reply_markup: buildRetryKeyboard() },
         );
       } catch (error) {
         this._logger.error(`Failed to notify requester of decline: ${error?.message}`);
