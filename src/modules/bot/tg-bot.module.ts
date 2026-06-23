@@ -6,6 +6,7 @@ import { session } from 'telegraf';
 import { UserModule } from '@modules/user';
 import { RatingModule } from '@modules/rating';
 import { SendModule } from '@modules/send';
+import { NetworkModule } from '@modules/network';
 
 @Module({
   imports: [
@@ -21,6 +22,7 @@ import { SendModule } from '@modules/send';
     UserModule,
     RatingModule,
     SendModule,
+    NetworkModule,
   ],
   providers: [TelegramBotUpdateService],
   exports: [TelegramBotUpdateService],
