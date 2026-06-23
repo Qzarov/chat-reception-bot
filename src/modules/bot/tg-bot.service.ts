@@ -18,11 +18,20 @@ import { SendSettings, TelegramMessage } from './types';
 import { buildHelpMessage } from './help-message';
 import { buildParticipationReplyMarkup } from './participation-keyboard';
 import {
-  NetworkService,
   buildCandidateKeyboard,
   buildCoffeeMenuKeyboard,
-  buildMatchText,
+  buildInvitationKeyboard,
+  buildRetryKeyboard,
 } from '@modules/network';
+import {
+  buildAnnouncementText,
+  buildContactText,
+  buildDeclinedText,
+  buildInviteNoticeText,
+  buildMatchText,
+  buildRequesterAcceptedText,
+} from '@modules/network';
+import { NetworkService } from '@modules/network';
 
 @Update()
 @Injectable()
@@ -457,6 +466,136 @@ export class TelegramBotUpdateService {
       });
       await this._refreshEventKeyboards(ctx, eventId, result.count);
       await ctx.answerCbQuery(result.created ? 'Вы в списке' : 'Ты уже идешь');
+      return;
+    }
+
+    if (data === 'coffee_start') {
+      await ctx.answerCbQuery();
+      const user = await this._userService.findUserByTgId(ctx.from.id);
+      if (!user || user.isVerified !== 1) {
+        await ctx.reply(
+          'Random Coffee доступен только верифицированным участникам клуба.',
+        );
+        return;
+      }
+      ctx.session.coffeeShownIds = [];
+      await this._runCoffeeMatch(ctx);
+      return;
+    }
+
+    if (data.startsWith('coffee_skip:')) {
+      await ctx.answerCbQuery();
+      const skippedId = data.slice('coffee_skip:'.length);
+      const shown = ctx.session.coffeeShownIds ?? [];
+      if (!shown.includes(skippedId)) shown.push(skippedId);
+      ctx.session.coffeeShownIds = shown;
+      await this._runCoffeeMatch(ctx);
+      return;
+    }
+
+    if (data.startsWith('coffee_invite:')) {
+      await ctx.answerCbQuery();
+      const candidateTgId = data.slice('coffee_invite:'.length);
+      const requesterTgId = String(ctx.from.id);
+      const requesterProfile = await this._networkService.getProfile(requesterTgId);
+      if (!requesterProfile) {
+        await ctx.reply('Сначала заполните анкету «О себе».');
+        return;
+      }
+
+      const invitation = await this._networkService.createInvitation(
+        requesterTgId,
+        candidateTgId,
+      );
+
+      try {
+        await this.bot.telegram.sendMessage(
+          candidateTgId,
+          buildInviteNoticeText(requesterProfile.about),
+          {
+            parse_mode: 'HTML',
+            reply_markup: buildInvitationKeyboard(invitation.id),
+          },
+        );
+        await ctx.reply(
+          'Отправил приглашение! Сообщу, как только участник ответит.',
+        );
+      } catch (error) {
+        this._logger.error(`Failed to send coffee invite: ${error?.message}`);
+        await this._networkService.setInvitationStatus(invitation.id, 'declined');
+        await ctx.reply(
+          'Не удалось связаться с участником (возможно, он не начинал диалог с ботом). Попробуем кого-то ещё.',
+          { reply_markup: buildRetryKeyboard() },
+        );
+      }
+      return;
+    }
+
+    if (data.startsWith('coffee_accept:')) {
+      await ctx.answerCbQuery();
+      const invitationId = Number(data.slice('coffee_accept:'.length));
+      const invitation = await this._networkService.getInvitation(invitationId);
+      if (!invitation || invitation.status !== 'pending') {
+        await ctx.reply('Это приглашение уже неактуально.');
+        return;
+      }
+
+      await this._networkService.setInvitationStatus(invitationId, 'accepted');
+
+      const requester = await this._userService.findUserByTgId(invitation.requesterTgId);
+      const candidate = await this._userService.findUserByTgId(invitation.candidateTgId);
+
+      // candidate (B) is the one tapping accept now
+      await ctx.reply(buildContactText(requester || { telegramId: invitation.requesterTgId }), {
+        parse_mode: 'HTML',
+      });
+
+      try {
+        await this.bot.telegram.sendMessage(
+          invitation.requesterTgId,
+          buildRequesterAcceptedText(candidate || { telegramId: invitation.candidateTgId }),
+          { parse_mode: 'HTML' },
+        );
+      } catch (error) {
+        this._logger.error(`Failed to notify requester: ${error?.message}`);
+      }
+
+      try {
+        await this.bot.telegram.sendMessage(
+          this._config.groupId,
+          buildAnnouncementText(
+            requester || { telegramId: invitation.requesterTgId },
+            candidate || { telegramId: invitation.candidateTgId },
+          ),
+          { parse_mode: 'HTML' },
+        );
+      } catch (error) {
+        this._logger.error(`Failed to post coffee announcement: ${error?.message}`);
+      }
+      return;
+    }
+
+    if (data.startsWith('coffee_decline:')) {
+      await ctx.answerCbQuery();
+      const invitationId = Number(data.slice('coffee_decline:'.length));
+      const invitation = await this._networkService.getInvitation(invitationId);
+      if (!invitation || invitation.status !== 'pending') {
+        await ctx.reply('Это приглашение уже неактуально.');
+        return;
+      }
+
+      await this._networkService.setInvitationStatus(invitationId, 'declined');
+      await ctx.reply('Хорошо, передавать контакты не будем.');
+
+      try {
+        await this.bot.telegram.sendMessage(
+          invitation.requesterTgId,
+          buildDeclinedText(),
+          { reply_markup: buildRetryKeyboard() },
+        );
+      } catch (error) {
+        this._logger.error(`Failed to notify requester of decline: ${error?.message}`);
+      }
       return;
     }
 
