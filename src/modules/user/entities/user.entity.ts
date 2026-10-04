@@ -41,4 +41,9 @@ export class UserEntity {
     default: userRoles.user,
   })
   role?: string;
+
+  // Telegram id of the user whose referral link brought this user to the bot.
+  @Index('idx_users_referrer_telegram_id')
+  @Column({ type: 'text', nullable: true })
+  referrerTelegramId?: string;
 }

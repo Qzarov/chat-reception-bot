@@ -12,6 +12,14 @@ import {
 } from './types';
 import { AppConfigService } from '@modules/config';
 import { UserEntity, userRoles, UserService } from '@modules/user';
+import {
+  buildReferralLink,
+  canAssignReferrer,
+  formatInvitedByLine,
+  formatReferralApprovedNotice,
+  formatReferralReport,
+  parseReferralPayload,
+} from './referral';
 
 @Update()
 @Injectable()
@@ -29,8 +37,19 @@ export class TelegramBotUpdateService {
     this._logger.log('handleStart');
 
     const userTgId = ctx.from.id;
-    const isInDb = (await this._userService.findUserByTgId(userTgId)) !== null;
+    const existingUser = await this._userService.findUserByTgId(userTgId);
+    const isInDb = existingUser !== null;
     this._logger.log(`User ${userTgId} ${isInDb ? 'is' : 'not'} in db`);
+
+    const referrerTgId = await this._resolveReferrer(
+      (ctx as any).payload,
+      existingUser,
+      String(userTgId),
+    );
+    if (isInDb && referrerTgId) {
+      existingUser.referrerTelegramId = referrerTgId;
+      await this._userService.updateUser(existingUser);
+    }
 
     // If user not in DB
     if (!isInDb) {
@@ -40,6 +59,7 @@ export class TelegramBotUpdateService {
         username: tgUser.username,
         isVerified: 0,
         role: userRoles.user,
+        referrerTelegramId: referrerTgId ?? undefined,
       };
       await this._addUser(user);
       this._logger.log(
@@ -60,7 +80,7 @@ export class TelegramBotUpdateService {
     }
 
     // If user in DB
-    const user = await this._userService.findUserByTgId(ctx.from.id);
+    const user = existingUser;
 
     // Check if verificated
     if (user.isVerified) {
@@ -187,6 +207,33 @@ export class TelegramBotUpdateService {
     return;
   }
 
+  @Command('ref')
+  async handleRefCommand(@Ctx() ctx: UserContext) {
+    this._logger.log('handleRefCommand');
+    if (ctx.chat.type !== 'private') {
+      await ctx.reply('Команда /ref работает в личных сообщениях с ботом');
+      return;
+    }
+
+    const user = await this._userService.findUserByTgId(ctx.from.id);
+    if (user === null) {
+      await ctx.reply('Сначала отправьте /start, чтобы начать работу с ботом');
+      return;
+    }
+
+    const referrer = user.referrerTelegramId
+      ? await this._userService.findUserByTgId(user.referrerTelegramId)
+      : null;
+    const referrals = await this._userService.findReferrals(user.telegramId);
+    const referralLink =
+      user.isVerified === 1 ? this._buildReferralLink(user.telegramId) : null;
+
+    await ctx.reply(
+      formatReferralReport({ user, referralLink, referrer, referrals }),
+      { link_preview_options: { is_disabled: true } },
+    );
+  }
+
   @On('text')
   async handleText(@Ctx() ctx) {
     this._logger.log('handleText');
@@ -304,6 +351,7 @@ export class TelegramBotUpdateService {
             this._config.adminsGroupId,
             `Пользователь ${this._formatTelegramUserLabel(tgUser)} прислал анкету.\n` +
               `${this._generateUserInfoMsg(user)}` +
+              (await this._invitedByLine(tgUser.id)) +
               `\n\nВерифицировать участника?`,
             { reply_markup: keyboard.reply_markup },
           );
@@ -453,7 +501,9 @@ export class TelegramBotUpdateService {
 
       await this.bot.telegram.sendMessage(
         this._config.adminsGroupId,
-        `Пользователь ${this._formatTelegramUserLabel(tgUser)} отправил запрос на верификацию.\n\nВерифицировать участника?`,
+        `Пользователь ${this._formatTelegramUserLabel(tgUser)} отправил запрос на верификацию.` +
+          (await this._invitedByLine(tgUser.id)) +
+          `\n\nВерифицировать участника?`,
         { reply_markup: keyboard.reply_markup },
       );
 
@@ -672,7 +722,9 @@ export class TelegramBotUpdateService {
       // send invite link to user
       await this.bot.telegram.sendMessage(
         user.telegramId,
-        `Отличные новости! Ваш статус выпускника подтвержден — добро пожаловать в клуб! \nОдноразовая ссылка для вступления в группу: ${inviteLink}`,
+        `Отличные новости! Ваш статус выпускника подтвержден — добро пожаловать в клуб! \nОдноразовая ссылка для вступления в группу: ${inviteLink}` +
+          `\n\nПриглашайте друзей-выпускников ИТМО по вашей личной ссылке: ${this._buildReferralLink(user.telegramId)}` +
+          `\nКого вы пригласили, можно посмотреть командой /ref`,
       );
     } else {
       // reply in chat
@@ -690,11 +742,66 @@ export class TelegramBotUpdateService {
     // verify user
     await this._setUserVerified(user, isVerified);
     await this._setUserStayTuned(user, true);
+
+    if (isVerified && user.referrerTelegramId) {
+      await this._notifyReferrer(user);
+    }
+  }
+
+  private async _invitedByLine(telegramId: string | number): Promise<string> {
+    const user = await this._userService.findUserByTgId(telegramId);
+    if (!user?.referrerTelegramId) return '';
+    const referrer = await this._userService.findUserByTgId(
+      user.referrerTelegramId,
+    );
+    return formatInvitedByLine(user, referrer);
+  }
+
+  private async _notifyReferrer(user: UserEntity) {
+    try {
+      const referrals = await this._userService.findReferrals(
+        user.referrerTelegramId,
+      );
+      const inClub = referrals.filter((r) => r.isVerified === 1).length;
+      await this.bot.telegram.sendMessage(
+        user.referrerTelegramId,
+        formatReferralApprovedNotice(user, inClub),
+      );
+    } catch (error) {
+      // The referrer may have blocked the bot; approval itself must not fail.
+      this._logger.warn(
+        `Failed to notify referrer ${user.referrerTelegramId}: ${error.message}`,
+      );
+    }
   }
 
   private _preprocessMessage(text: string): string {
     const processed = text.replace(/[_*[\]()~>#+\-=|{}.!]/g, '\\$&');
     return processed;
+  }
+
+  private _buildReferralLink(telegramId: string | number): string {
+    return buildReferralLink(this.bot.botInfo.username, telegramId);
+  }
+
+  /** Returns the referrer id to record for this /start, or null. */
+  private async _resolveReferrer(
+    payload: string | undefined,
+    user: UserEntity | null,
+    userTgId: string,
+  ): Promise<string | null> {
+    const referrerTgId = parseReferralPayload(payload);
+    if (referrerTgId === null) return null;
+    if (!canAssignReferrer(user, userTgId, referrerTgId)) return null;
+
+    const referrer = await this._userService.findUserByTgId(referrerTgId);
+    if (referrer === null) {
+      this._logger.warn(`Unknown referrer ${referrerTgId} for user ${userTgId}`);
+      return null;
+    }
+
+    this._logger.log(`User ${userTgId} referred by ${referrerTgId}`);
+    return referrerTgId;
   }
 
   private _formatUserLabel(user: UserEntity): string {

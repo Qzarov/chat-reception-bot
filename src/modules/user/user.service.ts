@@ -32,6 +32,13 @@ export class UserService {
     return this.userRepository.find({ where });
   }
 
+  async findReferrals(referrerTgId: string | number): Promise<UserEntity[]> {
+    return this.userRepository.find({
+      where: { referrerTelegramId: String(referrerTgId) },
+      order: { id: 'ASC' },
+    });
+  }
+
   async findAllUsers(): Promise<UserEntity[]> {
     return this.userRepository.find();
   }
